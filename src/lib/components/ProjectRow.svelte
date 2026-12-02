@@ -272,14 +272,15 @@
 	<!-- Actions -->
 	<td class="px-3 py-3 align-top">
 		{#if isShowcase}
-			{#if project.publicUrl}
+			{#if project.enabled && project.publicUrl}
 				<a class="btn btn-ghost btn-sm" href={project.publicUrl} target="_blank" rel="noopener">
 					Open
 				</a>
 			{:else}
-				<span class="text-xs text-slate-500">no URL</span>
+				<span class="text-xs text-slate-500">{project.enabled ? 'no URL' : 'disabled'}</span>
 			{/if}
 		{:else}
+			{#if project.enabled}
 			<div class="flex flex-wrap items-center gap-1.5">
 				<button
 					type="button"
@@ -341,6 +342,9 @@
 					</a>
 				{/if}
 			</div>
+			{:else}
+				<span class="text-xs text-slate-500">disabled in the fleet registry</span>
+			{/if}
 		{/if}
 		{#if notice}
 			<p class="mt-1 text-[11px] text-emerald-300/90">{notice}</p>
