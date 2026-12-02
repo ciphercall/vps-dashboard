@@ -1,9 +1,10 @@
 # VPS Operations Dashboard
 
 A single full-stack [SvelteKit](https://kit.svelte.dev) app that gives one consolidated view of
-VPS health, deployed project status, on-demand gatekeeper control, and per-project visitor
-analytics. It runs always-on on the VPS on port `8030` and consumes only the **public HTTP
-endpoints** of the existing on-demand gatekeepers — nothing in those projects is modified.
+VPS health, the fleet registry, project lifecycle (deploy/redeploy/teardown/reset DB), build
+progress, storage, and per-project visitor analytics. It runs always-on on the VPS on port
+`8030` and talks to the fleet gatekeeper's admin API on `127.0.0.1:8010`; it never modifies the
+managed project repositories.
 
 ## What it shows
 

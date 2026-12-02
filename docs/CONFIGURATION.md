@@ -1,130 +1,136 @@
 ﻿# Configuration
 
-## Environment variables
+The dashboard is configured from two places:
 
-All runtime configuration comes from the environment (`.env` in `deploy/` on the VPS).
+1. **`config/fleet.json`** — fleet connection (URL, admin token, usage/log paths). Committed, safe: it holds paths only, never a token value.
+2. **Environment** — secrets, host details and optional overrides.
+
+`config/projects.json` is a **legacy fallback only**. It is used when the fleet
+API cannot be reached, and it is never the source of truth.
+
+## Environment variables
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
-| `ADMIN_USER` | yes | â€” | Login username |
-| `ADMIN_PASS` | yes | â€” | Login password |
-| `SESSION_SECRET` | yes | â€” | 32+ char secret used to sign the session cookie |
+| `ADMIN_USER` | yes | `admin` | Dashboard login username |
+| `ADMIN_PASS` | yes | — | Dashboard login password |
+| `SESSION_SECRET` | yes | — | 32+ char secret used to sign `dashboard_session` |
 | `PORT` | no | `3000` | Listen port (`8030` on the VPS) |
-| `NODE_ENV` | no | â€” | Set to `production` in deploy |
-| `HOST_PROC` | no | `/proc` | Path to host `/proc` |
-| `HOST_SYS` | no | `/sys` | Path to host `/sys` |
-| `HOST_FS` | no | `/` | Host filesystem root for disk stats |
+| `NODE_ENV` | no | — | `production` in deploy |
+| `FLEET_URL` | no | `config/fleet.json` `baseUrl` | Fleet gatekeeper base URL (`http://127.0.0.1:8010`) |
+| `FLEET_ADMIN_TOKEN` | no | — | Admin token value. Wins over any token file. Use for local dev. |
+| `FLEET_ADMIN_TOKEN_FILE` | no | `config/fleet.json` `adminTokenFile` | File containing the admin token (trimmed) |
+| `FLEET_CONFIG` | no | `config/fleet.json` | Alternate config file path |
+| `FLEET_REGISTRY_PATH` | no | `config/fleet.json` `registryPath` | Registry directory (diagnostics; the API is authoritative) |
+| `FLEET_USAGE_PATH` | no | `config/fleet.json` `usagePath` | Janitor usage report, read when the API call fails |
+| `FLEET_ACCESS_LOG_DIR` | no | `config/fleet.json` `accessLogDir` | Per-project access logs for visitor ingestion |
+| `JANITOR_LOG` | no | `config/fleet.json` `janitorLog` | Janitor log parsed by `/api/storage` |
+| `PROJECTS_CONFIG` | no | `config/projects.json` | Legacy fallback project list |
+| `DB_PATH` | no | `./data/dashboard.db` | SQLite database file |
+| `HOST_PROC` / `HOST_SYS` / `HOST_FS` | no | `/proc` / `/sys` / `/` | Host mounts for `systeminformation` |
 | `VPS_IP` | no | `169.58.90.13` | Displayed VPS IP |
-| `PROJECTS_CONFIG` | no | `config/projects.json` | Path to monitored projects config |
-| `DB_PATH` | no | `./data/dashboard.db` | SQLite database file path |
+| `VISITS_RETENTION_DAYS` | no | `0` | `0` = dry run; `N` = prune visits older than N days |
 
-## `config/projects.json` schema
+The admin token is resolved in this order: `FLEET_ADMIN_TOKEN` → the first
+readable file among the configured `adminTokenFile`, its `/opt/fleet` ↔
+`/host/fleet` counterpart, and `./secrets/admin-token`. It is sent only in the
+`X-Admin-Token` header — never in a query string, never to the browser.
+
+## `config/fleet.json`
 
 ```json
-[
-  {
-    "id": "gazi-portfolio",
-    "name": "Gazi Portfolio",
-    "publicUrl": "https://gazi.ciphercall.dev",
-    "healthUrl": "http://127.0.0.1:8026/api/health",
-    "gatekeeper": {
-      "baseUrl": "http://127.0.0.1:8023",
-      "adminToken": "vps-admin-token-change-me"
-    },
-    "logSources": [
-      "/host/log/nginx/access.log"
-    ]
-  },
-  {
-    "id": "dropshipbd",
-    "name": "DropshipBD",
-    "publicUrl": "https://dropship.ciphercall.dev",
-    "healthUrl": "http://127.0.0.1:8025/api/v1/health",
-    "gatekeeper": {
-      "baseUrl": "http://127.0.0.1:8024",
-      "adminToken": "vps-admin-token-change-me"
-    },
-    "logSources": [
-      "/host/log/dropship/access.log"
-    ]
-  },
-  {
-    "id": "ai-invoice",
-    "name": "AI Invoice PO Matching",
-    "publicUrl": "https://invoice.ciphercall.dev",
-    "healthUrl": "http://127.0.0.1:8080/up",
-    "gatekeeper": {
-      "baseUrl": "http://127.0.0.1:5174",
-      "adminToken": "vps-admin-token-change-me"
-    },
-    "logSources": []
-  },
-  {
-    "id": "studio-web",
-    "name": "Studio (company profile)",
-    "publicUrl": "https://ciphercall.dev",
-    "healthUrl": "http://127.0.0.1:8028/api/health",
-    "gatekeeper": {
-      "baseUrl": "http://127.0.0.1:8027",
-      "adminToken": "vps-admin-token-change-me"
-    },
-    "logSources": [
-      "/host/github/studio-web/deploy/logs/access.log"
-    ]
-  }
-]
+{
+  "baseUrl": "http://127.0.0.1:8010",
+  "adminTokenFile": "/opt/fleet/secrets/admin-token",
+  "registryPath": "/host/github/on-demand-gatekeeper/config/projects",
+  "usagePath": "/opt/fleet/state/usage.json",
+  "accessLogDir": "/opt/fleet/logs/access",
+  "janitorLog": "/host/root/var/log/docker-janitor.log"
+}
 ```
 
-A project's `healthUrl` must point at the service's **internal (loopback) port**, not its
-public gatekeeper port. The public port belongs to the gatekeeper, which keeps answering
-there while the stack is asleep â€” it returns its warming page with HTTP 200 â€” so polling it
-would make the dashboard report `awake` for a sleeping project. For example, `studio-web`
-is served publicly on the gatekeeper port `:8027` but its health is probed on the
-loopback-only internal port `:8028/api/health`, the same split `gazi-portfolio` uses
-(`:8023` public / `:8026` health). This works because the dashboard container runs with
-`network_mode: host`, so `127.0.0.1` is the host itself.
+| Key | Meaning |
+|---|---|
+| `baseUrl` | Fleet gatekeeper origin. It listens on loopback only. |
+| `adminTokenFile` | Host path of the token file (`/opt/fleet/secrets/admin-token`). |
+| `registryPath` | Registry directory the **fleet** reads (`config/projects/*.json`). |
+| `usagePath` | Janitor usage report written by `ops/docker-janitor.sh`. |
+| `accessLogDir` | Directory with one JSONL access log per project slug. |
+| `janitorLog` | Janitor stdout log (host path, visible under `/host/root`). |
 
-### Field reference
+**Path resolution.** The host keeps fleet state under `/opt/fleet`; the
+container mounts the same directory at `/host/fleet`. For every configured
+`/opt/fleet/...` path the dashboard tries the host path first and the
+container spelling second (and vice versa). Relative paths resolve against the
+process working directory.
 
-| Field | Type | Required | Description |
+**Who writes what.** The fleet owns `usagePath` and `accessLogDir`; the
+dashboard only reads them. Tokens are never stored in this file.
+
+## Legacy `config/projects.json`
+
+Used only when `GET /_fleet/registry` fails. Array of entries:
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | string | Stable key (matches the fleet slug) |
+| `name` | string | Display name |
+| `tier` | `live` \| `demo` \| `showcase` | Optional; defaults to `live` |
+| `publicUrl` | string | Link shown in the UI |
+| `hostnames` | string[] | Optional; falls back to the `publicUrl` host |
+| `logSources` | string[] | Optional extra access-log paths |
+| `healthUrl` | string | Display only in fallback mode |
+
+State, queue position, build SHA, image tag and DB flags are not available in
+fallback mode: the page marks the snapshot as stale (`source: "fallback"`,
+`stale: true`) and every action returns an error until the fleet is reachable.
+
+## Fleet API contract used by the dashboard
+
+All admin calls send `X-Admin-Token`.
+
+| Method | Path | Auth | Used for |
 |---|---|---|---|
-| `id` | string | yes | Unique slug; used as DB key and route param |
-| `name` | string | yes | Display name |
-| `publicUrl` | string (URL) | yes | Public URL shown in the UI |
-| `healthUrl` | string (URL) | yes | Polled to determine awake/asleep status (200 = awake) |
-| `gatekeeper` | object | no | Presence enables Deploy/Teardown controls |
-| `gatekeeper.baseUrl` | string (URL) | yes* | Base URL of the gatekeeper (usually the public URL) |
-| `gatekeeper.adminToken` | string | yes* | Sent as `X-Admin-Token` / `?token=` |
-| `logSources` | string[] | no | Absolute paths (inside container, e.g. `/host/log/...`) to access logs to tail (CLF/combined; append `$http_x_forwarded_for` to capture real visitor IPs) |
+| GET | `/_fleet/healthz` | public | Fleet liveness + mode in the summary strip |
+| GET | `/_fleet/registry` | public | Project metadata (the authoritative list) |
+| GET | `/_fleet/status` | token | Warm pool, queue, builds, memory, per-project live state |
+| GET | `/_fleet/projects/:slug` | token | Detail incl. `lastLogs` |
+| POST | `/_fleet/projects/:slug/deploy` | token | Wake (202, async) |
+| POST | `/_fleet/projects/:slug/redeploy` | token | Stop + rebuild/start (202, async) |
+| POST | `/_fleet/projects/:slug/teardown` | token | Stop, release warm slot (200) |
+| POST | `/_fleet/projects/:slug/reset-db` | token | Drop + recreate demo DB (202, destructive) |
+| GET | `/_fleet/projects/:slug/events` | token | SSE, `event: state`, proxied by the dashboard |
+| GET | `/_fleet/projects/:slug/logs?tail=200` | token | Container logs (plain text) |
+| GET | `/_fleet/usage` | token | Janitor per-project disk report (`{available:false}` before the first pass) |
 
-\* required when `gatekeeper` is present.
+### States
 
-### Status semantics
+`cold`, `idle`, `queued`, `provisioning`, `building`, `starting`, `ready`,
+`stopping`, `error`, `showcase`.
 
-- `awake` â€” `healthUrl` returns HTTP 200.
-- `asleep` â€” `healthUrl` non-200 or connection refused while a gatekeeper exists.
-- `unknown` â€” no health URL response and no gatekeeper (or error).
-- Gatekeeper state: `GET {baseUrl}/_ondemand/status` â†’ `{ state, message, lastActivity,
-  idleTimeoutMs, ... }`. For projects without a gatekeeper, reported as `n/a (always-on)`.
+The UI disables Deploy/Redeploy/Teardown/Reset DB while a project is in
+`queued`, `provisioning`, `building`, `starting` or `stopping`, and shows the
+queue position for queued projects.
+
+### Tiers
+
+| Tier | Behaviour |
+|---|---|
+| `live` | Pinned production stacks; never auto-evicted. Full action set. |
+| `demo` | On-demand, LRU-evictable. Full action set. |
+| `showcase` | Static page served by the fleet; no container, no DB. **Open only.** |
 
 ## Adding a project
 
-1. Append an entry to `config/projects.json`.
-2. Ensure `healthUrl` is reachable from the dashboard container (use `127.0.0.1` for
-   host-local services).
-3. For gatekeeper-controlled projects, set `gatekeeper.baseUrl` and `adminToken`.
-4. Add any access-log paths to `logSources` (paths must be visible under a host mount, e.g.
-   `/host/log/...`).
-5. Redeploy (or restart) â€” config is read at startup and on each poll.
+The dashboard has no per-project configuration any more:
 
-## Admin token
+1. Add `on-demand-gatekeeper/config/projects/<slug>.json` (see the gatekeeper
+   docs) with `tier`, `enabled`, hostnames/routes, repo/compose, health,
+   database and resources.
+2. Validate with `npm run validate:registry` in `on-demand-gatekeeper`.
+3. Reload the fleet (`POST /_fleet/reload`) or wait for its registry mtime
+   watcher. The dashboard picks the entry up on its next 10 s poll.
+4. Enable it (`enabled: true`) when the deploy artifacts are ready; the row
+   shows a `disabled` chip until then.
 
-The gatekeeper admin token is shared across instances in the current VPS setup
-(`vps-admin-token-change-me`). For a new gatekeeper instance, set `ADMIN_TOKEN` in that
-instance's `.env` and mirror it in `config/projects.json`.
-
-## Redeploy
-
-No new environment variables are required â€” the dashboard proxies redeploy through
-`POST /api/projects/:id/redeploy` â†’ gatekeeper `POST /_ondemand/redeploy` using the
-existing admin token. Redeploy tears down then deploys and streams progress over SSE.
+No dashboard restart is needed, and nothing is added to `config/projects.json`.

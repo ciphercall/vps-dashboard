@@ -2,13 +2,28 @@
 
 ## VPS target
 
-- Host: `169.58.90.13` (Contabo Cloud VPS 6, Ubuntu 24.04.5 LTS)
-- Port: `8030/tcp` (public, always-on container)
+- Host: `169.58.90.13` (Contabo Cloud VPS 6, Ubuntu 24.04.5 LTS, 6 vCPU / 12 GB)
+- Dashboard: `127.0.0.1:8030` (host network), published as `https://dashboard.ciphercall.dev` through the `ciphercall-vps` Cloudflare Tunnel
+- Fleet gatekeeper: `127.0.0.1:8010` (same host)
 - Install dir: `/opt/github/vps-dashboard`
 - Deploy script: `/opt/deploy-vps-dashboard.sh`
-- CI/CD: GitHub Actions on push to `main`
 
-## VPS deploy steps
+The dashboard container runs with `network_mode: host`, so it reaches the fleet
+on `127.0.0.1:8010` directly — no Docker network plumbing.
+
+## What the fleet must provide
+
+The fleet install script creates these on the same host:
+
+| Path | Written by | Read by the dashboard |
+|---|---|---|
+| `/opt/fleet/secrets/admin-token` | fleet (`install-vps-fleet.sh`) | yes (token) |
+| `/opt/fleet/state/usage.json` | janitor | yes (storage panel fallback) |
+| `/opt/fleet/logs/access/<slug>.log` | fleet router | yes (visitor ingestion) |
+| `/opt/github/on-demand-gatekeeper/config/projects/*.json` | operator | yes (registry path; the API is authoritative) |
+| `/var/log/docker-janitor.log` | janitor | yes (last pass) |
+
+## Deploy steps
 
 ```bash
 # 1. Clone
@@ -24,15 +39,23 @@ SESSION_SECRET=<random 32+ chars>
 NODE_ENV=production
 PORT=8030
 VPS_IP=169.58.90.13
-PROJECTS_CONFIG=/host/github/vps-dashboard/config/projects.json
 DB_PATH=/data/dashboard.db
 HOST_PROC=/host/proc
 HOST_SYS=/host/sys
 HOST_FS=/host/root
+
+# Fleet mode
+FLEET_URL=http://127.0.0.1:8010
+FLEET_CONFIG=/host/github/vps-dashboard/config/fleet.json
+FLEET_ADMIN_TOKEN_FILE=/host/fleet/secrets/admin-token
+FLEET_USAGE_PATH=/host/fleet/state/usage.json
+FLEET_ACCESS_LOG_DIR=/host/fleet/logs/access
+JANITOR_LOG=/host/root/var/log/docker-janitor.log
+PROJECTS_CONFIG=/host/github/vps-dashboard/config/projects.json   # legacy fallback only
 EOF
 chmod 600 deploy/.env
 
-# 3. Firewall
+# 3. Firewall: only the dashboard port is published. The fleet stays on loopback.
 ufw allow 8030/tcp
 
 # 4. Deploy script
@@ -51,9 +74,14 @@ chmod +x /opt/deploy-vps-dashboard.sh
 
 # 6. Verify
 curl -s http://127.0.0.1:8030/healthz
+curl -s http://127.0.0.1:8010/_fleet/healthz
 curl -I https://dashboard.ciphercall.dev/
 docker ps --format '{{.Names}} {{.Status}}' | grep vps-dashboard
 ```
+
+The admin token itself is **not** copied into the dashboard env; it is read
+from `/opt/fleet/secrets/admin-token` through the read-only `/host/fleet` mount.
+Rotating the token needs no dashboard restart (the file mtime is re-read).
 
 ## `deploy/docker-compose.yml`
 
@@ -74,6 +102,11 @@ services:
       - ADMIN_USER=${ADMIN_USER}
       - ADMIN_PASS=${ADMIN_PASS}
       - SESSION_SECRET=${SESSION_SECRET}
+      - FLEET_URL=${FLEET_URL:-http://127.0.0.1:8010}
+      - FLEET_CONFIG=/host/github/vps-dashboard/config/fleet.json
+      - FLEET_ADMIN_TOKEN_FILE=/host/fleet/secrets/admin-token
+      - FLEET_USAGE_PATH=/host/fleet/state/usage.json
+      - FLEET_ACCESS_LOG_DIR=/host/fleet/logs/access
       - PROJECTS_CONFIG=/host/github/vps-dashboard/config/projects.json
       - DB_PATH=/data/dashboard.db
     volumes:
@@ -81,83 +114,51 @@ services:
       - /sys:/host/sys:ro
       - /:/host/root:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
-      - /var/log:/host/log:ro
       - /opt/github:/host/github:ro
+      - /opt/fleet:/host/fleet:ro      # token, usage report, access logs
       - dashboard-data:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 volumes:
   dashboard-data:
 ```
 
+`/opt/fleet` is mounted **read-only**: the dashboard consumes fleet state, it
+never writes it. Everything under it (secrets included) is 0600/0700 on the
+host; only the container's read access is granted.
+
 ## Dockerfile
 
-```dockerfile
-FROM node:20-alpine
-WORKDIR /app
-COPY package*.json ./
-RUN npm ci
-COPY . .
-RUN npm run build
-ENV NODE_ENV=production
-CMD ["node", "build/index.js"]
-```
+Unchanged: multi-stage `node:20-alpine`, `npm ci`, `npm run build`,
+`node build/index.js`, with `config/` copied into the image so
+`config/fleet.json` travels with it.
 
-## Finalising `logSources`
-
-After first deploy, inspect VPS logs to find real access-log paths:
+## Verifying fleet mode after deploy
 
 ```bash
-ls -la /var/log/nginx/ 2>/dev/null
-find /opt/github -name 'access.log' 2>/dev/null
-docker ps --format '{{.Names}}'
+# dashboard -> fleet wiring
+docker logs --tail 50 vps-dashboard | grep -i fleet
+curl -s http://127.0.0.1:8030/api/fleet | head -c 400
+curl -s http://127.0.0.1:8030/api/projects | head -c 400
+
+# registry + status directly
+curl -s http://127.0.0.1:8010/_fleet/registry | head -c 300
+TOKEN=$(cat /opt/fleet/secrets/admin-token)
+curl -s -H "X-Admin-Token: $TOKEN" http://127.0.0.1:8010/_fleet/status | head -c 300
+
+# a project action through the dashboard (requires the session cookie)
+curl -s -X POST -H 'Content-Type: application/json' \
+  -b "dashboard_session=<cookie>" \
+  http://127.0.0.1:8030/api/projects/<slug>/deploy
 ```
 
-Update `config/projects.json` `logSources` accordingly, commit, push (CI redeploys) or run
-the deploy script manually.
-
-For Docker-based targets, bind-mount the log out to a host directory instead of pointing at
-`/var/lib/docker/containers/<id>/<id>-json.log`: the container id â€” and therefore that path â€”
-changes every time a deploy recreates the container, so the `logSources` entry would silently
-go stale. Export it from the service's compose file instead, e.g.
-`/opt/github/<project>/deploy/logs:/var/log/nginx`, and reference the host side as
-`/host/github/<project>/deploy/logs/access.log` (visible thanks to the
-`/opt/github:/host/github:ro` mount).
-
-## CI/CD (GitHub Actions)
-
-`.github/workflows/deploy.yml`:
-
-```yaml
-name: Deploy VPS Dashboard
-
-on:
-  push:
-    branches: [main]
-
-jobs:
-  deploy:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Deploy to VPS
-        uses: appleboy/ssh-action@v1.0.3
-        with:
-          host: ${{ secrets.VPS_HOST }}
-          username: ${{ secrets.VPS_USER }}
-          key: ${{ secrets.VPS_SSH_KEY }}
-          script: |
-            /opt/deploy-vps-dashboard.sh
-```
-
-The workflow does no `actions/checkout` â€” it only SSHes into the VPS and runs
-`/opt/deploy-vps-dashboard.sh`, which performs the `git pull` and compose rebuild there.
-
-Secrets `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY` are already configured in the other repos.
-
-## Health check
-
-```bash
-curl -s http://127.0.0.1:8030/healthz   # â†’ 200
-curl -I https://dashboard.ciphercall.dev/       # â†’ 200 (login page)
-```
+Expected: `/api/fleet` returns `ok: true` with a non-zero `maxWarmProjects`,
+`/api/projects` returns `source: "fleet"`, and every registry entry appears
+grouped by tier. If `/api/fleet` returns `ok: false` and `/api/projects` reports
+`source: "fallback"`, the dashboard cannot reach the fleet or read the token.
 
 ## Rollback
 
@@ -168,31 +169,24 @@ git checkout <previous-sha>
 /opt/deploy-vps-dashboard.sh
 ```
 
-To preserve data, the SQLite DB lives in the named volume `dashboard-data` and survives
-image rebuilds.
+The SQLite DB lives in the `dashboard-data` volume and survives rebuilds. The
+fleet is untouched by a dashboard rollback; the pre-fleet dashboard can be
+restored the same way and will read its old `config/projects.json`.
 
-## HTTPS
+## HTTPS / access
 
-Served at **`https://dashboard.ciphercall.dev`** through the `ciphercall-vps`
-Cloudflare Tunnel (TLS at the edge, `127.0.0.1:8030` as the origin). The hostname
-is behind a Cloudflare Access application (email OTP, 24h session), so the login
-page is not reachable from the open internet.
+Served at **`https://dashboard.ciphercall.dev`** through the Cloudflare Tunnel
+(TLS at the edge, `127.0.0.1:8030` origin) behind a Cloudflare Access
+application. The session cookie is `Secure` whenever the request arrives over
+HTTPS (`X-Forwarded-Proto: https`), and stays usable on plain-HTTP localhost for
+development.
 
 Tunnel ingress and DNS live in `universal_tunnel_deployment/vps/`; see
 [`VPS_DEPLOYMENT.md`](../../VPS_DEPLOYMENT.md#domain--https-ciphercalldev).
 
-`publicUrl` values in `config/projects.json` point at the public hostnames, while
-`gatekeeper.baseUrl` and `healthUrl` stay on loopback â€” the dashboard must never
-call its own projects through Cloudflare.
+## CI/CD (GitHub Actions)
 
-## Verifying gatekeepers still work
-
-After deploy, confirm the on-demand flow is untouched:
-
-```bash
-curl -s https://gazi.ciphercall.dev/_ondemand/status
-curl -s https://invoice.ciphercall.dev/_ondemand/status
-```
-
-Test a cold start of gazi-portfolio and idle teardown; the dashboard only calls public
-endpoints and never edits gatekeeper config.
+`.github/workflows/deploy.yml` SSHes into the VPS and runs
+`/opt/deploy-vps-dashboard.sh`, which does the `git pull` and compose rebuild
+there. No new secrets are needed for fleet mode — the token is read from the
+host mount at runtime.

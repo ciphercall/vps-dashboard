@@ -16,6 +16,11 @@ services:
       - ADMIN_USER=${ADMIN_USER}
       - ADMIN_PASS=${ADMIN_PASS}
       - SESSION_SECRET=${SESSION_SECRET}
+      - FLEET_CONFIG=/app/config/fleet.json
+      - FLEET_URL=http://127.0.0.1:8010
+      - FLEET_ADMIN_TOKEN_FILE=/host/fleet/secrets/admin-token
+      - FLEET_USAGE_PATH=/host/fleet/state/usage.json
+      - FLEET_ACCESS_LOG_DIR=/host/fleet/logs/access
       - PROJECTS_CONFIG=/host/github/vps-dashboard/config/projects.json
       - DB_PATH=/data/dashboard.db
     volumes:
@@ -25,6 +30,7 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - /var/log:/host/log:ro
       - /opt/github:/host/github:ro
+      - /opt/fleet:/host/fleet:ro
       - dashboard-data:/data
     # The only other always-on process: without a cap its json log would sit on
     # the same disk everything else has to fit in.
