@@ -1,52 +1,46 @@
-[
-  {
-    "id": "gazi-portfolio",
-    "name": "Gazi Portfolio",
-    "publicUrl": "https://gazi.ciphercall.dev",
-    "healthUrl": "http://127.0.0.1:8026/api/health",
-    "gatekeeper": {
-      "baseUrl": "http://127.0.0.1:8023",
-      "adminToken": "vps-admin-token-change-me"
-    },
-    "logSources": [
-      "/host/root/var/lib/docker/containers/8aa73eeab3302e958e13ee4bc395a49eec2690d2a278bb80342c6147166647ff/8aa73eeab3302e958e13ee4bc395a49eec2690d2a278bb80342c6147166647ff-json.log"
-    ]
-  },
-  {
-    "id": "dropshipbd",
-    "name": "DropshipBD",
-    "publicUrl": "https://dropship.ciphercall.dev",
-    "healthUrl": "http://127.0.0.1:8025/api/v1/health",
-    "gatekeeper": {
-      "baseUrl": "http://127.0.0.1:8024",
-      "adminToken": "vps-admin-token-change-me"
-    },
-    "logSources": [
-      "/host/log/dropship/access.log"
-    ]
-  },
-  {
-    "id": "ai-invoice",
-    "name": "AI Invoice PO Matching",
-    "publicUrl": "https://invoice.ciphercall.dev",
-    "healthUrl": "http://127.0.0.1:8080/up",
-    "gatekeeper": {
-      "baseUrl": "http://127.0.0.1:5174",
-      "adminToken": "vps-admin-token-change-me"
-    },
-    "logSources": []
-  },
-  {
-    "id": "studio-web",
-    "name": "Studio (company profile)",
-    "publicUrl": "https://ciphercall.dev",
-    "healthUrl": "http://127.0.0.1:8028/api/health",
-    "gatekeeper": {
-      "baseUrl": "http://127.0.0.1:8027",
-      "adminToken": "vps-admin-token-change-me"
-    },
-    "logSources": [
-      "/host/github/studio-web/deploy/logs/access.log"
-    ]
-  }
-]
+{
+	"_note": "STALE FALLBACK ONLY. The live project list comes from the on-demand-gatekeeper fleet registry (see config/fleet.json -> baseUrl, GET /_fleet/registry) and its live state from GET /_fleet/status. This file is read only when that API is unreachable, and the dashboard marks every row as stale in the UI when it is. Do not add projects here — add them to the fleet registry instead.",
+	"stale": true,
+	"projects": [
+		{
+			"id": "gazi-portfolio",
+			"slug": "gazi-portfolio",
+			"name": "Gazi Portfolio",
+			"tier": "live",
+			"pinned": true,
+			"publicUrl": "https://gazi.ciphercall.dev",
+			"hostnames": ["gazi.ciphercall.dev"],
+			"logSources": ["/host/fleet/logs/access/gazi-portfolio.log"]
+		},
+		{
+			"id": "dropshipbd",
+			"slug": "dropshipbd",
+			"name": "DropshipBD",
+			"tier": "live",
+			"pinned": true,
+			"publicUrl": "https://dropship.ciphercall.dev",
+			"hostnames": ["dropship.ciphercall.dev"],
+			"logSources": ["/host/fleet/logs/access/dropshipbd.log"]
+		},
+		{
+			"id": "ai-invoice",
+			"slug": "ai-invoice",
+			"name": "AI Invoice PO Matching",
+			"tier": "live",
+			"pinned": true,
+			"publicUrl": "https://invoice.ciphercall.dev",
+			"hostnames": ["invoice.ciphercall.dev"],
+			"logSources": ["/host/fleet/logs/access/ai-invoice.log"]
+		},
+		{
+			"id": "studio-web",
+			"slug": "studio-web",
+			"name": "Studio (company profile)",
+			"tier": "live",
+			"pinned": true,
+			"publicUrl": "https://ciphercall.dev",
+			"hostnames": ["ciphercall.dev"],
+			"logSources": ["/host/fleet/logs/access/studio-web.log"]
+		}
+	]
+}

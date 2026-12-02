@@ -2,7 +2,7 @@ import { isPrivateIp, firstForwardedIp } from '../ip.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getDb, insertVisits, getLogState, setLogState } from './db.js';
-import { loadProjects } from './projects.js';
+import { fetchProjects } from './projects.js';
 import type { Project } from '../types.js';
 
 // geoip-lite is CommonJS; load lazily to avoid hard import failures.
@@ -127,6 +127,46 @@ function unwrapDockerLog(line: string): { inner: string; ts: number | null } | n
   }
 }
 
+// Fleet access-log parser. The fleet router appends one JSON object per request
+// to `/opt/fleet/logs/access/<slug>.log`:
+//   {"ts":1699999999999,"iso":"...","slug":"gazi","host":"...","method":"GET",
+//    "path":"/","status":200,"ip":"1.2.3.4","ua":"...","upstreamPort":8025}
+// This is the primary source in fleet mode; CLF/combined support stays for
+// projects that still expose their own nginx access log.
+function parseFleetAccessLine(line: string): ParsedLine | null {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith('{')) return null;
+  let obj: any;
+  try {
+    obj = JSON.parse(trimmed);
+  } catch {
+    return null;
+  }
+  if (!obj || typeof obj !== 'object') return null;
+  // Require the fleet fields so an unrelated JSON line is not treated as a visit.
+  if (typeof obj.path !== 'string' || typeof obj.ip !== 'string') return null;
+  if (obj.slug === undefined && obj.upstreamPort === undefined && obj.host === undefined) return null;
+
+  let ts = NaN;
+  if (typeof obj.ts === 'number') ts = obj.ts < 1e12 ? obj.ts * 1000 : obj.ts;
+  else if (typeof obj.ts === 'string' && /^\d+$/.test(obj.ts)) {
+    const n = Number(obj.ts);
+    ts = n < 1e12 ? n * 1000 : n;
+  } else if (typeof obj.iso === 'string') {
+    ts = Date.parse(obj.iso);
+  }
+
+  const status = Number(obj.status);
+  return {
+    ip: obj.ip,
+    ts: Number.isNaN(ts) ? Date.now() : ts,
+    method: typeof obj.method === 'string' ? obj.method : 'GET',
+    path: obj.path || '/',
+    status: Number.isFinite(status) ? status : 0,
+    userAgent: typeof obj.ua === 'string' && obj.ua ? obj.ua : null,
+  };
+}
+
 // Parse the gazi-portfolio nginx custom access format:
 //   <ip> - <status> "METHOD PATH HTTP/x" ...
 function parseDockerInner(inner: string): ParsedLine | null {
@@ -243,6 +283,7 @@ export async function tailLog(projectId: string, filePath: string): Promise<numb
     const line = raw.replace(/\r$/, '');
     if (!line.trim()) continue;
     let parsed = parseLine(line);
+    if (!parsed) parsed = parseFleetAccessLine(line);
     let tsOverride: number | null = null;
     if (!parsed) {
       const unwrapped = unwrapDockerLog(line);
@@ -286,7 +327,9 @@ export async function tailLog(projectId: string, filePath: string): Promise<numb
 }
 
 export async function runIngestTick(projects?: Project[]): Promise<{ inserted: number }> {
-  const list = projects ?? loadProjects();
+  // Log sources follow the fleet registry: one stable file per slug under
+  // `/host/fleet/logs/access/<slug>.log`, never a container-id path.
+  const list = projects ?? (await fetchProjects()).projects;
   let inserted = 0;
   for (const project of list) {
     const sources = project.logSources ?? [];

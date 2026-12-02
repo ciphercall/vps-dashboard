@@ -1,13 +1,24 @@
 declare module 'lucide-svelte' {
 	export const Activity: any;
+	export const Boxes: any;
+	export const ChevronDown: any;
+	export const ChevronRight: any;
 	export const Cpu: any;
 	export const Database: any;
+	export const ExternalLink: any;
 	export const HardDrive: any;
+	export const Layers: any;
+	export const Lock: any;
+	export const LogOut: any;
 	export const MemoryStick: any;
 	export const RefreshCw: any;
+	export const RotateCcw: any;
+	export const ScrollText: any;
+	export const Search: any;
 	export const Server: any;
-	export const Wifi: any;
-	export const Lock: any;
+	export const Trash2: any;
 	export const User: any;
-	export const LogOut: any;
+	export const Wifi: any;
+	export const X: any;
+	export const Zap: any;
 }

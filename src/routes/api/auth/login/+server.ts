@@ -7,7 +7,21 @@ import {
 	verifyPassword,
 } from '$lib/server/auth';
 
-export const POST: RequestHandler = async ({ request, cookies }) => {
+/**
+ * The scheme the browser actually used. Cloudflare Tunnel / nginx terminate TLS
+ * and forward `X-Forwarded-Proto: https`, while local dev and plain-HTTP
+ * requests on the VPS reach this process as `http`.
+ */
+function requestProtocol(request: Request, url: URL): string {
+	const forwarded = request.headers.get('x-forwarded-proto');
+	if (forwarded) {
+		const first = forwarded.split(',')[0].trim().toLowerCase();
+		if (first) return first;
+	}
+	return url.protocol.replace(':', '').toLowerCase();
+}
+
+export const POST: RequestHandler = async ({ request, cookies, url }) => {
 	try {
 		let username = '';
 		let password = '';
@@ -30,11 +44,16 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 		}
 
 		const token = signSession(username);
+		// `Secure` follows the request scheme instead of NODE_ENV: production is
+		// served over HTTPS (Cloudflare Tunnel), so the cookie is Secure there,
+		// while http://localhost dev and a plain-HTTP health probe still get a
+		// cookie the browser will store.
+		const secure = requestProtocol(request, url) === 'https';
 		cookies.set(SESSION_COOKIE_NAME, token, {
 			path: '/',
 			httpOnly: true,
 			sameSite: 'lax',
-			secure: false,
+			secure,
 			maxAge: 7 * 24 * 60 * 60
 		});
 

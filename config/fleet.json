@@ -1,0 +1,8 @@
+{
+  "baseUrl": "http://127.0.0.1:8010",
+  "adminTokenFile": "/opt/fleet/secrets/admin-token",
+  "registryPath": "/host/github/on-demand-gatekeeper/config/projects",
+  "usagePath": "/host/fleet/state/usage.json",
+  "janitorLog": "/host/root/var/log/docker-janitor.log",
+  "accessLogDir": "/host/fleet/logs/access"
+}

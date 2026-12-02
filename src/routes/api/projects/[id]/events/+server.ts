@@ -1,32 +1,35 @@
 import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { getProject } from '$lib/server/projects';
+import { FleetError, projectEvents } from '$lib/server/fleet';
 
-export const GET: RequestHandler = async ({ params }) => {
-	const project = getProject(params.id);
-	if (!project) throw error(404, 'project not found');
-	if (!project.gatekeeper?.baseUrl) throw error(400, 'no gatekeeper configured for this project');
-
-	const baseUrl = project.gatekeeper.baseUrl;
-	let upstream: Response;
+/**
+ * GET /api/projects/:slug/events
+ *
+ * Server-sent-events proxy for the fleet's per-project stream
+ * (`GET /_fleet/projects/:slug/events`, `event: state`). The admin token is
+ * added as an `X-Admin-Token` header when the upstream request is opened, so it
+ * never appears in the browser-visible URL. `X-Accel-Buffering: no` keeps
+ * nginx/Cloudflare from buffering the frames.
+ */
+export const GET: RequestHandler = async ({ params, request }) => {
 	try {
-		upstream = await fetch(`${baseUrl}/_ondemand/events`, {
-			headers: { Accept: 'text/event-stream' }
-		});
-	} catch {
-		throw error(502, 'failed to reach gatekeeper events');
-	}
-	if (!upstream.ok || !upstream.body) {
-		throw error(502, 'gatekeeper events unavailable');
-	}
-
-	return new Response(upstream.body, {
-		status: upstream.status,
-		headers: {
-			'Content-Type': 'text/event-stream',
-			'Cache-Control': 'no-cache, no-transform',
-			'Connection': 'keep-alive',
-			'X-Accel-Buffering': 'no'
+		const upstream = await projectEvents(params.id, request.signal);
+		if (!upstream.body) {
+			throw error(502, 'fleet event stream returned no body');
 		}
-	});
+		return new Response(upstream.body, {
+			status: 200,
+			headers: {
+				'Content-Type': 'text/event-stream; charset=utf-8',
+				'Cache-Control': 'no-cache, no-transform',
+				Connection: 'keep-alive',
+				'X-Accel-Buffering': 'no',
+			},
+		});
+	} catch (err: unknown) {
+		if (err instanceof FleetError) {
+			throw error(err.status === 404 ? 404 : 502, err.message);
+		}
+		throw err;
+	}
 };

@@ -1,10 +1,10 @@
 import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { getProject } from '$lib/server/projects';
+import { findProject } from '$lib/server/projects';
 import { getVisitSummary } from '$lib/server/db';
 
 export const GET: RequestHandler = async ({ params }) => {
-	const project = getProject(params.id);
+	const project = await findProject(params.id);
 	if (!project) throw error(404, 'project not found');
 
 	try {
